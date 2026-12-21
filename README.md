@@ -87,7 +87,8 @@ python scripts/run_backtest.py SPCX --trials 30 --threshold 15
 ```
 
 Optuna (TPE) ile `--trials` deneme yapılır (varsayılan `OPTUNA_N_TRIALS`), her deneme
-`data/experiments.csv` dosyasına yazılır ve en iyi MAPE raporlanır. MAPE eşiği aşılırsa script
+`data/experiments.csv` dosyasına yazılır. Parametreler eski test dönemlerinde seçilir; raporlanan
+MAPE, aramanın hiç görmediği en yeni dönemlerden gelir (CSV'de `holdout` satırı). MAPE eşiği aşılırsa script
 exit code 1 döner. Haftalık backtest iş akışı (`.github/workflows/backtest.yml`) sonucu CSV'yi
 artefakt olarak yükler.
 
@@ -95,7 +96,9 @@ artefakt olarak yükler.
 
 - **Algoritma:** Prophet (`prophet` paketi)
 - **Regresörler:** hacim, hacim değişimi, 7 günlük hareketli ortalama, RSI, 5 günlük momentum, SMA20/SMA50 kesişimi
-- **Değerlendirme:** `cross_validation` + naif baz çizgisi (dünkü kapanış = yarın)
+- **Değerlendirme:** kayan başlangıçlı backtest. Regresörler son bilinen değerde sabitlenir, gelecek
+  verisi kullanılmaz. Naif baz çizgisi son kapanışı aynı vade boyunca tekrarlar. Arayüz seçilen vadeyi
+  ölçer; geçmiş kısaysa sığan en uzun vade kullanılır
 - **Varsayılan hiperparametreler:** `changepoint_prior_scale=0.05`, `seasonality_prior_scale=10.0`, `seasonality_mode=multiplicative`
 
 Günlük hisse tahmini doğası gereği zordur; model çoğu zaman naif baz çizgisinden anlamlı şekilde

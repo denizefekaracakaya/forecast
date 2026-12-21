@@ -8,11 +8,14 @@ from typing import Any
 import numpy as np
 import pandas as pd
 from prophet import Prophet
-from prophet.diagnostics import cross_validation, performance_metrics
 
 from forecast.config import DEFAULT_PARAMS, SUPPORTED_TICKERS
 
 logger = logging.getLogger(__name__)
+
+MIN_BACKTEST_ROWS = 60
+MIN_TRAIN_FRACTION = 0.6
+DEFAULT_FOLDS = 5
 
 REGRESSOR_COLUMNS = [
     "volume",
@@ -151,35 +154,69 @@ def _rmse(actual: np.ndarray, predicted: np.ndarray) -> float:
     return float(np.sqrt(np.mean((actual - predicted) ** 2)))
 
 
-def naive_baseline_metrics(df: pd.DataFrame) -> dict[str, float]:
-    if len(df) < 2:
-        return {"mape": float("nan"), "rmse": float("nan")}
-    actual = df["y"].values[1:]
-    predicted = df["y"].values[:-1]
-    return {"mape": _mape(actual, predicted), "rmse": _rmse(actual, predicted)}
+def default_horizon(n: int) -> int:
+    """Backtest horizon in trading days for a history of ``n`` rows."""
+    return max(5, int(n * 0.05))
 
 
-def evaluate(model: Prophet, df: pd.DataFrame) -> dict[str, float]:
+def backtest_cutoffs(n: int, horizon: int, folds: int = DEFAULT_FOLDS) -> list[int]:
+    """Row positions where each fold's training data ends, oldest first.
+
+    Test windows are the ``horizon`` rows after each cutoff. They do not overlap,
+    end at the latest row, and leave at least ``MIN_TRAIN_FRACTION`` for training.
+    """
+    available = (n - int(n * MIN_TRAIN_FRACTION)) // horizon
+    return [n - horizon * k for k in range(min(folds, available), 0, -1)]
+
+
+def _predict_unseen(model: Prophet, train: pd.DataFrame, dates: pd.Series) -> np.ndarray:
+    """Predict ``dates`` with regressors frozen at their last training value.
+
+    Regressors such as RSI derive from the close being predicted, so their real
+    values in the test window must not be used. ``forecast`` freezes them too.
+    """
+    future = pd.DataFrame({"ds": dates.values})
+    for reg in model.extra_regressors:
+        future[reg] = train[reg].iloc[-1]
+    return model.predict(future)["yhat"].to_numpy()
+
+
+def evaluate(
+    df: pd.DataFrame,
+    params: dict[str, Any] | None = None,
+    horizon: int | None = None,
+    cutoffs: list[int] | None = None,
+) -> tuple[dict[str, float], dict[str, float]]:
+    """Rolling-origin backtest; returns ``(model metrics, naive metrics)``.
+
+    The naive forecast repeats the last training close over the whole horizon, so
+    both are scored on the same days with the same information.
+    """
     n = len(df)
-    if n < 60:
-        raise ModelError("Backtest için en az 60 günlük veri gerekir.")
+    if n < MIN_BACKTEST_ROWS:
+        raise ModelError(f"Backtest için en az {MIN_BACKTEST_ROWS} günlük veri gerekir.")
 
-    initial = f"{max(30, int(n * 0.6))} days"
-    period = f"{max(7, int(n * 0.05))} days"
-    horizon = f"{max(5, int(n * 0.05))} days"
+    if horizon is None:
+        horizon = default_horizon(n)
+    # Short histories cannot hold out a long horizon; test the longest that fits.
+    horizon = min(horizon, n - int(n * MIN_TRAIN_FRACTION))
+    if cutoffs is None:
+        cutoffs = backtest_cutoffs(n, horizon)
 
-    try:
-        cv = cross_validation(
-            model,
-            initial=initial,
-            period=period,
-            horizon=horizon,
-            parallel="threads",
-        )
-        metrics = performance_metrics(cv, rolling_window=1)
-        return {
-            "mape": float(metrics["mape"].mean() * 100),
-            "rmse": float(metrics["rmse"].mean()),
-        }
-    except Exception as exc:
-        raise ModelError(f"Backtest başarısız: {exc}") from exc
+    actual, predicted, naive = [], [], []
+    for cutoff in cutoffs:
+        train, test = df.iloc[:cutoff], df.iloc[cutoff : cutoff + horizon]
+        fold_model = train_model(train, params)
+        try:
+            predicted.append(_predict_unseen(fold_model, train, test["ds"]))
+        except Exception as exc:
+            raise ModelError(f"Backtest başarısız: {exc}") from exc
+        actual.append(test["y"].to_numpy())
+        naive.append(np.full(len(test), train["y"].iloc[-1]))
+
+    y = np.concatenate(actual)
+    model_pred, naive_pred = np.concatenate(predicted), np.concatenate(naive)
+    return (
+        {"mape": _mape(y, model_pred), "rmse": _rmse(y, model_pred)},
+        {"mape": _mape(y, naive_pred), "rmse": _rmse(y, naive_pred)},
+    )

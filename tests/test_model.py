@@ -2,17 +2,22 @@
 
 from __future__ import annotations
 
+import sys
+
 import numpy as np
 import pandas as pd
 import pytest
 
+from forecast.forecasting import tuning
 from forecast.forecasting.model import (
+    ModelError,
     _mape,
     _rmse,
+    backtest_cutoffs,
     currency_symbol,
+    evaluate,
     is_supported_ticker,
     market_of,
-    naive_baseline_metrics,
     prepare_prophet_df,
     validate_ticker,
 )
@@ -62,19 +67,77 @@ class TestHelpers:
         assert result == pytest.approx(expected)
 
 
-class TestNaiveBaseline:
-    def test_short_df_returns_nan(self) -> None:
-        df = pd.DataFrame({"y": [100.0]})
-        result = naive_baseline_metrics(df)
-        assert np.isnan(result["mape"])
-        assert np.isnan(result["rmse"])
+@pytest.fixture
+def random_walk_df() -> pd.DataFrame:
+    """Noisy prices; Prophet fits a perfectly straight line very slowly."""
+    n = 100
+    close = 100 + np.random.default_rng(0).normal(0, 1, n).cumsum()
+    normalized = pd.DataFrame({
+        "ds": pd.date_range("2024-01-01", periods=n, freq="B"),
+        "close": close,
+        "volume": np.random.default_rng(1).integers(1_000_000, 2_000_000, n),
+    })
+    return prepare_prophet_df(normalized)
 
-    def test_baseline_matches_expected(self) -> None:
-        df = pd.DataFrame({"y": [100.0, 110.0, 121.0]})
-        result = naive_baseline_metrics(df)
-        assert result["mape"] == pytest.approx(
-            (abs(110 - 100) / 110 + abs(121 - 110) / 121) / 2 * 100
-        )
+
+class TestBacktest:
+    def test_cutoffs_are_ordered_and_end_at_last_row(self) -> None:
+        assert backtest_cutoffs(100, 10, folds=3) == [70, 80, 90]
+
+    def test_cutoffs_keep_minimum_training_data(self) -> None:
+        assert min(backtest_cutoffs(100, 10, folds=50)) == 60
+
+    def test_short_history_raises(self, random_walk_df: pd.DataFrame) -> None:
+        with pytest.raises(ModelError):
+            evaluate(random_walk_df.head(59))
+
+    def test_future_regressors_do_not_affect_score(
+        self, random_walk_df: pd.DataFrame
+    ) -> None:
+        df = random_walk_df
+        tampered = df.copy()
+        tampered.loc[90:, ["volume", "rolling_mean_7", "rsi"]] = 1e9
+        kwargs = {"params": {"use_regressors": True}, "horizon": 10, "cutoffs": [90]}
+        assert evaluate(tampered, **kwargs) == evaluate(df, **kwargs)
+
+    def test_naive_holds_last_close_over_horizon(
+        self, random_walk_df: pd.DataFrame
+    ) -> None:
+        df = random_walk_df
+        _, naive = evaluate(df, horizon=10, cutoffs=[90])
+        actual = df["y"].to_numpy()[90:]
+        assert naive["mape"] == pytest.approx(_mape(actual, np.full(10, df["y"].iloc[89])))
+
+    def test_long_horizon_is_clamped_to_history(
+        self, random_walk_df: pd.DataFrame
+    ) -> None:
+        metrics, _ = evaluate(random_walk_df.head(60), horizon=30)
+        assert np.isfinite(metrics["mape"])
+
+
+@pytest.mark.parametrize("use_optuna", [True, False])
+def test_tuning_never_searches_on_holdout(
+    random_walk_df: pd.DataFrame, monkeypatch, tmp_path, use_optuna: bool
+) -> None:
+    calls: list[list[int]] = []
+
+    def fake_evaluate(df, params, horizon, cutoffs):
+        calls.append(cutoffs)
+        return {"mape": float(len(calls)), "rmse": 1.0}, {"mape": 2.0, "rmse": 2.0}
+
+    if use_optuna:
+        pytest.importorskip("optuna")
+    else:
+        monkeypatch.setitem(sys.modules, "optuna", None)
+    monkeypatch.setattr(tuning, "evaluate", fake_evaluate)
+    monkeypatch.setattr(tuning, "EXPERIMENTS_CSV", tmp_path / "experiments.csv")
+
+    _, metrics, _ = tuning.tune_hyperparameters(random_walk_df, "AAPL", n_trials=3)
+
+    *searches, holdout = calls
+    assert searches
+    assert all(max(search) < min(holdout) for search in searches)
+    assert metrics["mape"] == len(calls)
 
 
 class TestPrepareProphetDF:
