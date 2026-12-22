@@ -17,9 +17,12 @@ Tam liste `forecast/config.py` içinde ya da çalışan gateway'de `GET /api/v1/
 
 ## Kurulum
 
+**Python 3.11 veya 3.12** gerekir; `spacy==3.8.4` 3.13'ü desteklemez. Sisteminizde (ör. Anaconda) `python` 3.13 ise
+ortamı uygun sürümle oluşturun: Windows'ta `py -3.12 -m venv .venv`.
+
 ```bash
 python -m venv .venv
-# Windows
+# Windows (PowerShell/CMD); Git Bash: source .venv/Scripts/activate
 .venv\Scripts\activate
 # macOS/Linux
 source .venv/bin/activate
