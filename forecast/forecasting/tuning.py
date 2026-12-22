@@ -18,7 +18,7 @@ import pandas as pd
 
 from forecast.config import DEFAULT_PARAMS, EXPERIMENTS_CSV, MAPE_THRESHOLD, OPTUNA_N_TRIALS
 from forecast.data.normalization import normalize_ohlcv
-from forecast.data.providers.yahoo import YahooProvider
+from forecast.data.providers.yahoo import BATCH_WAITS, YahooProvider
 from forecast.forecasting.model import (
     MIN_BACKTEST_ROWS,
     ModelError,
@@ -201,7 +201,8 @@ def _tune_optuna(
 
 def fetch_data(ticker: str, start: str | None = None, end: str | None = None) -> pd.DataFrame:
     ticker = validate_ticker(ticker)
-    provider = YahooProvider()
+    # Batch job: wait out a rate limit rather than score old prices.
+    provider = YahooProvider(rate_limit_waits=BATCH_WAITS, allow_stale=False)
     raw = provider.fetch_history(ticker, start=start, end=end)
     normalized = normalize_ohlcv(raw, ticker, source="yahoo")
     return prepare_prophet_df(normalized)

@@ -20,13 +20,14 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
-      - name: Run backtest
-        run: python scripts/run_backtest.py SPCX
+      - name: Compare models on 20 stocks
+        shell: bash # sets pipefail, so tee does not hide a failure
+        run: python scripts/compare_models.py | tee comparison.txt
 
-      - name: Upload experiment log
+      - name: Upload results
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: experiments
-          path: data/experiments.csv
+          name: model-comparison
+          path: comparison.txt
           if-no-files-found: ignore

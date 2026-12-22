@@ -19,6 +19,7 @@ from forecast.forecasting.model import (
     is_supported_ticker,
     market_of,
     prepare_prophet_df,
+    train_model,
     validate_ticker,
 )
 
@@ -113,6 +114,14 @@ class TestBacktest:
     ) -> None:
         metrics, _ = evaluate(random_walk_df.head(60), horizon=30)
         assert np.isfinite(metrics["mape"])
+
+
+@pytest.mark.parametrize(("days", "expected"), [(400, False), (560, True)])
+def test_yearly_pattern_needs_two_years(days: int, expected: bool) -> None:
+    close = 100 + np.random.default_rng(0).normal(0, 1, days).cumsum()
+    df = pd.DataFrame({"ds": pd.date_range("2024-01-01", periods=days, freq="B"), "y": close})
+    model = train_model(df, {"use_regressors": False, "yearly_seasonality": True})
+    assert ("yearly" in model.seasonalities) is expected
 
 
 @pytest.mark.parametrize("use_optuna", [True, False])
