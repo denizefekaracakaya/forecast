@@ -131,7 +131,9 @@ tests/                      # pytest paketi
 
 ## Notlar
 
-- Yahoo Finance sık istekte geçici rate limit uygular. Sağlayıcı üstel geri çekilmeli
-  `YAHOO_MAX_RETRIES` deneme yapar; sorun sürerse birkaç dakika bekleyin.
+- Yahoo Finance sık istekte geçici rate limit uygular. Uygulama ve gateway bir kez daha dener, olmazsa
+  `data/prices/` altındaki son başarılı veriyi uyarıyla gösterir (en fazla `PRICE_STORE_MAX_AGE_DAYS` gün,
+  varsayılan 7). Kayıt yoksa gateway `503` döner. Backtest eski veri kullanmaz, limitin kalkmasını bekler.
+- Diğer indirme hatalarında `YAHOO_MAX_RETRIES` deneme yapılır.
 - Ingestion işçisinin önbelleği şimdilik işlem içidir (gateway ile paylaşılmaz); paylaşımlı bir
   arka uç (ör. Redis) yol haritasındadır.

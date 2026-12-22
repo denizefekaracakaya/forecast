@@ -19,7 +19,7 @@ from forecast.config import DEFAULT_PARAMS, TICKER_GROUPS, settings
 from forecast.data.fundamentals import compute_price_stats, fetch_fundamentals
 from forecast.data.news import get_news_provider
 from forecast.data.normalization import normalize_ohlcv
-from forecast.data.providers.yahoo import DataFetchError, YahooProvider
+from forecast.data.providers.yahoo import DataFetchError, RateLimitedError, YahooProvider
 from forecast.forecasting.model import (
     ModelError,
     currency_symbol,
@@ -725,10 +725,15 @@ if not showing_profile:
                 try:
                     ticker_val = validate_ticker(ticker)
                     prophet_df, df, pred, params, metrics, baseline = cached_forecast_pipeline(ticker_val, horizon)
+                    stale_since = df.attrs.get("stale_since")
+                    if stale_since:
+                        # Do not keep old prices for the whole cache TTL.
+                        cached_forecast_pipeline.clear(ticker_val, horizon)
                     fundamentals = cached_fundamentals(ticker_val)
                     stats = compute_price_stats(df)
                     st.session_state.prophet_df = prophet_df
                     st.session_state.df = df
+                    st.session_state.stale_since = stale_since
                     st.session_state.pred = pred
                     st.session_state.params = params
                     st.session_state.metrics = metrics
@@ -736,6 +741,8 @@ if not showing_profile:
                     st.session_state.fundamentals = fundamentals
                     st.session_state.stats = stats
                     st.session_state.has_run = True
+                except RateLimitedError:
+                    st.warning(L("rate_limited", ticker=ticker_val)); st.stop()
                 except DataFetchError as exc:
                     st.error(f"{L('data_error')}: {exc}"); st.stop()
                 except ModelError as exc:
@@ -745,6 +752,9 @@ if not showing_profile:
                     st.error(f"{L('unexpected_error')}: {exc}"); st.stop()
 
         if st.session_state.has_run:
+            if st.session_state.stale_since:
+                saved_at = datetime.fromisoformat(st.session_state.stale_since)
+                st.warning(L("stale_prices", saved_at=f"{saved_at:%Y-%m-%d %H:%M} UTC"))
             metrics_data = st.session_state.metrics
             baseline_data = st.session_state.baseline
             stats_data = st.session_state.stats

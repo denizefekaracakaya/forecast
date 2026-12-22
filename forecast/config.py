@@ -35,6 +35,8 @@ class Settings(BaseSettings):
     # Rate limiter (Yahoo Finance)
     YAHOO_RATE_MIN_INTERVAL: float = 2.0
     YAHOO_MAX_RETRIES: int = 5
+    # Oldest saved prices to fall back on when Yahoo rate-limits
+    PRICE_STORE_MAX_AGE_DAYS: int = 7
 
     # Ingestion
     INGESTION_INTERVAL: int = 600
@@ -351,6 +353,7 @@ DEFAULT_PARAMS: dict[str, Any] = {
 }
 
 EXPERIMENTS_CSV = PROJECT_ROOT / "data" / "experiments.csv"
+PRICE_STORE_DIR = PROJECT_ROOT / "data" / "prices"
 
 MAPE_THRESHOLD = settings.MAPE_THRESHOLD
 
