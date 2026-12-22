@@ -16,6 +16,7 @@ logger = logging.getLogger(__name__)
 MIN_BACKTEST_ROWS = 60
 MIN_TRAIN_FRACTION = 0.6
 DEFAULT_FOLDS = 5
+MIN_YEARLY_DAYS = 730
 
 REGRESSOR_COLUMNS = [
     "volume",
@@ -98,6 +99,10 @@ def market_of(ticker: str) -> str:
 def train_model(df: pd.DataFrame, params: dict[str, Any] | None = None) -> Prophet:
     params = {**DEFAULT_PARAMS, **(params or {})}
     use_regressors = params.pop("use_regressors", True)
+    # Prophet needs two full years to tell a yearly pattern from a trend. On less, the
+    # pattern it invents can send the forecast far off (SPCX: 140% average error).
+    days = pd.to_datetime(df["ds"])
+    two_years = (days.max() - days.min()).days >= MIN_YEARLY_DAYS
 
     model = Prophet(
         changepoint_prior_scale=params.get("changepoint_prior_scale", 0.05),
@@ -105,7 +110,7 @@ def train_model(df: pd.DataFrame, params: dict[str, Any] | None = None) -> Proph
         seasonality_mode=params.get("seasonality_mode", "multiplicative"),
         changepoint_range=params.get("changepoint_range", 0.8),
         weekly_seasonality=params.get("weekly_seasonality", True),
-        yearly_seasonality=params.get("yearly_seasonality", True),
+        yearly_seasonality=two_years and params.get("yearly_seasonality", True),
         daily_seasonality=False,
     )
 
