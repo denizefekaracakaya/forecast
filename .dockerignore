@@ -9,6 +9,7 @@ __pycache__/
 README.md
 forecast.ipynb
 data/experiments.csv
+data/prices/
 .DS_Store
 Thumbs.db
 forecast.db

@@ -17,7 +17,12 @@ from forecast.data.cache import PriceCache
 from forecast.data.database import create_tables
 from forecast.data.news import get_news_provider
 from forecast.data.normalization import normalize_ohlcv
-from forecast.data.providers.yahoo import DataFetchError, YahooProvider
+from forecast.data.providers.yahoo import (
+    RATE_LIMIT_COOLDOWN_SECONDS,
+    DataFetchError,
+    RateLimitedError,
+    YahooProvider,
+)
 from forecast.gateway.routes.auth import router as auth_router
 from forecast.gateway.routes.personalization import router as personalization_router
 from forecast.gateway.schemas import news_to_dict
@@ -99,10 +104,17 @@ def _fetch_or_cache(ticker: str, start: str | None, end: str | None) -> pd.DataF
     try:
         raw = _provider.fetch_history(ticker, start=start, end=end)
         df = normalize_ohlcv(raw, ticker, source="yahoo")
+    except RateLimitedError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=str(exc),
+            headers={"Retry-After": str(int(RATE_LIMIT_COOLDOWN_SECONDS))},
+        ) from exc
     except DataFetchError as exc:
         raise HTTPException(status_code=502, detail=str(exc)) from exc
 
-    if use_cache:
+    # Stale prices are not cached, so fresh ones replace them as soon as possible.
+    if use_cache and "stale_since" not in df.attrs:
         _cache.set(ticker, df)
     return df
 
@@ -133,10 +145,12 @@ def get_prices(
     if start and end and start > end:
         raise HTTPException(status_code=422, detail="'start' must not be after 'end'")
 
-    records = _records_from_df(_fetch_or_cache(ticker, start, end))
+    df = _fetch_or_cache(ticker, start, end)
+    records = _records_from_df(df)
     return {
         "ticker": ticker,
         "source": "yahoo",
+        "stale_since": df.attrs.get("stale_since"),
         "count": len(records),
         "data": records,
     }

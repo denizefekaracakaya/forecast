@@ -64,6 +64,16 @@ def normalized_prophet_df() -> pd.DataFrame:
 
 
 @pytest.fixture(autouse=True)
+def _isolated_price_store(monkeypatch, tmp_path) -> None:
+    """Keep saved prices and the rate-limit cooldown from leaking between tests."""
+    from forecast.data import price_store
+    from forecast.data.providers import yahoo
+
+    monkeypatch.setattr(price_store, "PRICE_STORE_DIR", tmp_path / "prices")
+    monkeypatch.setattr(yahoo, "_blocked_until", 0.0)
+
+
+@pytest.fixture(autouse=True)
 def _no_real_sleeps(request, monkeypatch) -> None:
     """Skip rate-limit and retry back-off sleeps so provider tests run instantly.
 

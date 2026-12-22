@@ -1,7 +1,7 @@
 # Runtime dependencies (also installed by Streamlit Community Cloud).
 # Dev/test tooling lives in requirements-dev.txt.
 prophet==1.1.6
-yfinance==0.2.54
+yfinance==1.9.0
 streamlit==1.44.0
 plotly==6.0.1
 pandas==2.2.3

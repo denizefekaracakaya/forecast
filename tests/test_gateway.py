@@ -8,7 +8,7 @@ import pandas as pd
 import pytest
 from fastapi.testclient import TestClient
 
-from forecast.data.providers.yahoo import DataFetchError
+from forecast.data.providers.yahoo import DataFetchError, RateLimitedError
 from forecast.gateway.app import _cache, app
 
 client = TestClient(app)
@@ -85,6 +85,26 @@ class TestPrices:
         resp2 = client.get("/api/v1/prices/AAPL")
         assert resp2.status_code == 200
         assert mock_fetch.call_count == call_count_after_first
+
+
+class TestRateLimited:
+    @patch("forecast.gateway.app._provider.fetch_history")
+    def test_returns_503_with_retry_after(self, mock_fetch) -> None:
+        mock_fetch.side_effect = RateLimitedError("limit")
+        resp = client.get("/api/v1/prices/AAPL")
+        assert resp.status_code == 503
+        assert int(resp.headers["Retry-After"]) > 0
+
+    @patch("forecast.gateway.app._provider.fetch_history")
+    def test_stale_prices_are_flagged_and_not_cached(self, mock_fetch) -> None:
+        dates = pd.date_range("2024-01-01", periods=3, freq="B")
+        stale = pd.DataFrame({"Close": [1, 2, 3]}, index=dates)
+        stale.attrs["stale_since"] = "2024-01-04T00:00:00+00:00"
+        mock_fetch.return_value = stale
+        assert client.get("/api/v1/prices/AAPL").json()["stale_since"] == stale.attrs["stale_since"]
+
+        mock_fetch.return_value = pd.DataFrame({"Close": [1, 2, 3]}, index=dates)
+        assert client.get("/api/v1/prices/AAPL").json()["stale_since"] is None
 
 
 class TestPriceCacheIsolation:
