@@ -2,6 +2,9 @@
 
 Uses Optuna for Bayesian hyperparameter optimization.
 Falls back to a simple grid when Optuna is unavailable (e.g. minimal env).
+
+Parameters are chosen on the older backtest folds only. The reported score comes
+from the most recent folds, which the search never sees.
 """
 
 from __future__ import annotations
@@ -17,15 +20,19 @@ from forecast.config import DEFAULT_PARAMS, EXPERIMENTS_CSV, MAPE_THRESHOLD, OPT
 from forecast.data.normalization import normalize_ohlcv
 from forecast.data.providers.yahoo import YahooProvider
 from forecast.forecasting.model import (
+    MIN_BACKTEST_ROWS,
     ModelError,
+    backtest_cutoffs,
+    default_horizon,
     evaluate,
-    naive_baseline_metrics,
     prepare_prophet_df,
-    train_model,
     validate_ticker,
 )
 
 logger = logging.getLogger(__name__)
+
+TUNING_FOLDS = 8
+HOLDOUT_FOLDS = 3
 
 
 def log_experiment(
@@ -65,18 +72,34 @@ def tune_hyperparameters(
     ticker: str = "SPCX",
     n_trials: int = OPTUNA_N_TRIALS,
 ) -> tuple[dict[str, Any], dict[str, float], dict[str, float]]:
-    """Run Optuna-based hyperparameter optimization, with grid fallback."""
+    """Tune on the older folds, then score the winner on the held-out recent folds."""
+    n = len(df)
+    if n < MIN_BACKTEST_ROWS:
+        raise ModelError(f"Backtest için en az {MIN_BACKTEST_ROWS} günlük veri gerekir.")
+
+    horizon = default_horizon(n)
+    cutoffs = backtest_cutoffs(n, horizon, TUNING_FOLDS)
+    holdout_folds = min(HOLDOUT_FOLDS, len(cutoffs) // 2)
+    search, holdout = cutoffs[:-holdout_folds], cutoffs[-holdout_folds:]
+
     try:
-        return _tune_optuna(df, ticker, n_trials)
+        params = _tune_optuna(df, ticker, n_trials, horizon, search)
     except ImportError:
         logger.info("Optuna not available — falling back to grid search.")
-        return _tune_grid(df, ticker)
+        params = _tune_grid(df, ticker, horizon, search)
+
+    metrics, baseline = evaluate(df, params, horizon, holdout)
+    log_experiment(ticker, params, metrics, baseline, notes="holdout")
+    logger.info("Holdout MAPE=%.2f%% (naive %.2f%%)", metrics["mape"], baseline["mape"])
+    return params, metrics, baseline
 
 
 def _tune_grid(
     df: pd.DataFrame,
-    ticker: str = "SPCX",
-) -> tuple[dict[str, Any], dict[str, float], dict[str, float]]:
+    ticker: str,
+    horizon: int,
+    cutoffs: list[int],
+) -> dict[str, Any]:
     grid = [
         {
             "changepoint_prior_scale": cps,
@@ -88,15 +111,13 @@ def _tune_grid(
         for sm in ["additive", "multiplicative"]
     ]
 
-    baseline = naive_baseline_metrics(df)
     best_params: dict[str, Any] | None = None
     best_metrics: dict[str, float] | None = None
 
     for params in grid:
         full_params = {**DEFAULT_PARAMS, **params}
         try:
-            model = train_model(df, full_params)
-            metrics = evaluate(model, df)
+            metrics, baseline = evaluate(df, full_params, horizon, cutoffs)
             log_experiment(ticker, full_params, metrics, baseline, notes="grid_search")
             if best_metrics is None or metrics["mape"] < best_metrics["mape"]:
                 best_params = full_params
@@ -107,17 +128,18 @@ def _tune_grid(
     if best_params is None or best_metrics is None:
         raise ModelError("Hiçbir hiperparametre kombinasyonu backtest geçemedi.")
 
-    return best_params, best_metrics, baseline
+    return best_params
 
 
 def _tune_optuna(
     df: pd.DataFrame,
-    ticker: str = "SPCX",
-    n_trials: int = OPTUNA_N_TRIALS,
-) -> tuple[dict[str, Any], dict[str, float], dict[str, float]]:
+    ticker: str,
+    n_trials: int,
+    horizon: int,
+    cutoffs: list[int],
+) -> dict[str, Any]:
     import optuna  # type: ignore[import-untyped]
 
-    baseline = naive_baseline_metrics(df)
     best_params: dict[str, Any] | None = None
     best_metrics: dict[str, float] | None = None
 
@@ -150,8 +172,7 @@ def _tune_optuna(
 
         full_params = {**DEFAULT_PARAMS, **params}
         try:
-            model = train_model(df, full_params)
-            metrics = evaluate(model, df)
+            metrics, baseline = evaluate(df, full_params, horizon, cutoffs)
             log_experiment(ticker, full_params, metrics, baseline, notes="optuna")
             if best_metrics is None or metrics["mape"] < best_metrics["mape"]:
                 best_params = full_params
@@ -175,7 +196,7 @@ def _tune_optuna(
         "Optuna done — best MAPE=%.2f%%, params=%s",
         best_metrics["mape"], best_params,
     )
-    return best_params, best_metrics, baseline
+    return best_params
 
 
 def fetch_data(ticker: str, start: str | None = None, end: str | None = None) -> pd.DataFrame:

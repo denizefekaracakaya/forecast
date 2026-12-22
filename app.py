@@ -25,7 +25,6 @@ from forecast.forecasting.model import (
     currency_symbol,
     evaluate,
     forecast,
-    naive_baseline_metrics,
     prepare_prophet_df,
     train_model,
     validate_ticker,
@@ -322,8 +321,7 @@ def cached_forecast_pipeline(ticker: str, horizon: int) -> tuple[pd.DataFrame, p
     df = prophet_df
     params = DEFAULT_PARAMS
     model = train_model(df, params)
-    metrics = evaluate(model, df)
-    baseline = naive_baseline_metrics(df)
+    metrics, baseline = evaluate(df, params, horizon)
     pred = forecast(model, horizon, history_df=df)
     return prophet_df, normalized, pred, params, metrics, baseline
 
