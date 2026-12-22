@@ -27,6 +27,8 @@ ENV PATH="/opt/venv/bin:$PATH"
 
 WORKDIR /app
 COPY --chown=appuser:appuser . .
+# Experiment log and saved prices are written here.
+RUN mkdir -p data && chown appuser:appuser data
 USER appuser
 
 # ─────────────────────────────────────────────

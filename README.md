@@ -17,9 +17,12 @@ Tam liste `forecast/config.py` içinde ya da çalışan gateway'de `GET /api/v1/
 
 ## Kurulum
 
+**Python 3.11 veya 3.12** gerekir; `spacy==3.8.4` 3.13'ü desteklemez. Sisteminizde (ör. Anaconda) `python` 3.13 ise
+ortamı uygun sürümle oluşturun: Windows'ta `py -3.12 -m venv .venv`.
+
 ```bash
 python -m venv .venv
-# Windows
+# Windows (PowerShell/CMD); Git Bash: source .venv/Scripts/activate
 .venv\Scripts\activate
 # macOS/Linux
 source .venv/bin/activate
@@ -131,7 +134,9 @@ tests/                      # pytest paketi
 
 ## Notlar
 
-- Yahoo Finance sık istekte geçici rate limit uygular. Sağlayıcı üstel geri çekilmeli
-  `YAHOO_MAX_RETRIES` deneme yapar; sorun sürerse birkaç dakika bekleyin.
+- Yahoo Finance sık istekte geçici rate limit uygular. Uygulama ve gateway bir kez daha dener, olmazsa
+  `data/prices/` altındaki son başarılı veriyi uyarıyla gösterir (en fazla `PRICE_STORE_MAX_AGE_DAYS` gün,
+  varsayılan 7). Kayıt yoksa gateway `503` döner. Backtest eski veri kullanmaz, limitin kalkmasını bekler.
+- Diğer indirme hatalarında `YAHOO_MAX_RETRIES` deneme yapılır.
 - Ingestion işçisinin önbelleği şimdilik işlem içidir (gateway ile paylaşılmaz); paylaşımlı bir
   arka uç (ör. Redis) yol haritasındadır.

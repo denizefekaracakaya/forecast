@@ -55,4 +55,7 @@ def normalize_ohlcv(
         "volume": volume.reindex(close.index).fillna(0).astype(float).values,
         "source": source,
     })
-    return df.reset_index(drop=True)
+    df = df.reset_index(drop=True)
+    if "stale_since" in raw.attrs:
+        df.attrs["stale_since"] = raw.attrs["stale_since"]
+    return df
