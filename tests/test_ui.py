@@ -19,11 +19,12 @@ from forecast.config import SUPPORTED_TICKERS
 from forecast.data import quotes as quotes_module
 from forecast.data.companies import COMPANY_NAMES, company_name
 from forecast.data.providers.yahoo import DataFetchError, RateLimitedError
+from forecast.forecasting.baseline import baseline_forecast
 from forecast.forecasting.model import ModelError
 from forecast.i18n import TRANSLATIONS
 from forecast.ui import api, sections
 from forecast.ui import format as fmt
-from forecast.ui.charts import RANGES, build_chart, future_rows, slice_range
+from forecast.ui.charts import RANGES, build_chart, slice_range
 from forecast.ui.layout import verdict
 from forecast.ui.theme import TOKENS, stylesheet
 
@@ -108,16 +109,15 @@ class TestChart:
     @pytest.mark.parametrize("range_key", RANGES)
     def test_builds_with_forecast_connected_to_last_close(self, kind, theme, range_key) -> None:
         prices = make_prices()
-        last_day = prices["ds"].iloc[-1]
-        future = future_rows(make_prediction(last_day), last_day)
-        assert len(future) == 5
+        future = baseline_forecast(prices, 5)
         fig = build_chart(
             prices, future, kind=kind, range_key=range_key, theme=theme, lang="tr",
             currency="₺", labels=self.LABELS,
         )
         line = next(t for t in fig.data if t.name == "forecast")
         assert line.y[0] == prices["close"].iloc[-1]
-        assert fig.layout.yaxis.range[0] < 95 and fig.layout.yaxis.range[1] > 105
+        assert fig.layout.yaxis.range[0] < future["yhat_lower"].min()
+        assert fig.layout.yaxis.range[1] > future["yhat_upper"].max()
 
     def test_newer_quote_is_drawn_and_older_is_not(self) -> None:
         prices = make_prices()
@@ -285,7 +285,8 @@ class TestPage:
         app = page()
         assert not app.exception
         assert "Türk Hava Yolları" in text_of(app)
-        assert "Geçmiş testte basit tahminden kötü" in text_of(app)
+        assert "Yön tahmini yok" in text_of(app)
+        page.evaluate.assert_not_called()  # the slow model only runs in its own section
         assert not app.text_input  # no login form in the way
 
     def test_url_picks_symbol_language_and_theme(self, page) -> None:
@@ -344,17 +345,28 @@ class TestPage:
         app = page()
         assert not app.exception and app.warning
 
-    def test_failed_forecast_keeps_price(self, page) -> None:
-        page.predict.side_effect = ModelError("x")
+    def test_too_little_history_keeps_price(self, page) -> None:
+        page.history.return_value = make_raw(10)
         app = page()
         assert not app.exception
         assert app.error and "Temel veriler" in text_of(app)
 
-    def test_untested_forecast_says_so(self, page) -> None:
-        page.evaluate.side_effect = ModelError("too short")
-        app = page()
+    def test_model_section_compares_with_no_change(self, page) -> None:
+        app = page({"_section_value": "model"})
         assert not app.exception
-        assert "Güvenilirliği ölçülemedi" in text_of(app)
+        assert "varsayımından kötü" in text_of(app)
+
+    def test_model_section_survives_failure(self, page) -> None:
+        page.predict.side_effect = ModelError("x")
+        app = page({"_section_value": "model"})
+        assert not app.exception
+        assert "çalıştırılamadı" in app.info[0].value
+
+    def test_untested_model_says_so(self, page) -> None:
+        page.evaluate.side_effect = ModelError("too short")
+        app = page({"_section_value": "model"})
+        assert not app.exception
+        assert "çok kısa" in app.info[0].value
 
 
 class TestSignedIn:

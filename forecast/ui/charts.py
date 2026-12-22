@@ -32,11 +32,6 @@ def slice_range(prices: pd.DataFrame, range_key: str) -> pd.DataFrame:
     return visible if len(visible) >= 2 else prices.tail(2)
 
 
-def future_rows(prediction: pd.DataFrame, last_day: pd.Timestamp) -> pd.DataFrame:
-    rows = prediction[pd.to_datetime(prediction["ds"]) > last_day]
-    return rows[["ds", "yhat", "yhat_lower", "yhat_upper"]].reset_index(drop=True)
-
-
 def _rgba(hex_color: str, alpha: float) -> str:
     r, g, b = (int(hex_color[i : i + 2], 16) for i in (1, 3, 5))
     return f"rgba({r},{g},{b},{alpha})"

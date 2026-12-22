@@ -2,8 +2,8 @@
 
 [![CI](https://github.com/denizefekaracakaya/forecast/actions/workflows/ci.yml/badge.svg)](https://github.com/denizefekaracakaya/forecast/actions/workflows/ci.yml)
 
-Prophet tabanlı günlük hisse fiyat tahmin platformu. Streamlit arayüzü geçmiş fiyatları, güven
-aralıklı tahminleri, temel verileri ve duygu analizli haberleri bir arada sunar; FastAPI gateway
+Günlük hisse fiyat takip ve tahmin platformu. Streamlit arayüzü geçmiş fiyatları, olası fiyat
+aralığını, Prophet modeliyle karşılaştırmayı, temel verileri ve duygu analizli haberleri bir arada sunar; FastAPI gateway
 fiyat/haber API'si, kullanıcı hesapları ve kişiselleştirilmiş haber akışı sağlar.
 
 > **Uyarı:** Yatırım tavsiyesi değildir; yalnızca eğitim amaçlıdır.
@@ -56,7 +56,8 @@ kişiselleştirilmiş haberler devre dışı kalır.
 - Hisse, tema ve dil adres çubuğunda tutulur: `/?symbol=AAPL&theme=dark&lang=en`.
 - Günlük geçmiş `CACHE_TTL_SECONDS`, güncel fiyatlar 5 dakika önbelleklenir. Bir piyasanın bütün güncel
   fiyatları Yahoo'dan tek istekle alınır; alınamazsa sayfa son günlük kapanışla çalışır.
-- Tahmin kartı, modelin ortalama hatasını "fiyat değişmez" varsayımıyla karşılaştırır. Fark %10'dan azsa
+- Tahmin kartı seçilen vade için olası fiyat aralığını gösterir, yön tahmini yapmaz (bkz. [Tahmin yöntemi](#tahmin-yöntemi)).
+- Prophet'in tahmini ve hatası **Model** bölümündedir; "fiyat değişmez" varsayımıyla arasındaki fark %10'dan azsa
   ikisi aynı düzeyde sayılır.
 
 ## API (özet)
@@ -92,7 +93,43 @@ ruff check .
 GitHub Actions her push/PR'da lint, testler ve Docker imaj derlemesini çalıştırır
 (`.github/workflows/ci.yml`).
 
-## Backtest ve hiperparametre tuning
+## Tahmin yöntemi
+
+Sayfadaki tahmin son kapanışı merkez alır ve son 60 günün oynaklığından %80'lik bir aralık hesaplar
+(`forecast/forecasting/baseline.py`). Yön tahmini yoktur, çünkü denenen modeller "fiyat değişmez" varsayımını
+tutarlı biçimde geçemedi.
+
+Aralık 2026'da 10 BIST ve 10 ABD hissesinde ölçülen değerler. Oran, modelin ortalama hatasının "fiyat değişmez"
+hatasına bölümüdür; 1'in altı daha iyidir. Her hisse için son 10 dönemin (her biri 20 iş günü) medyanı:
+
+| Aday | 1 gün | 5 gün | 10 gün | 20 gün |
+| --- | --- | --- | --- | --- |
+| Prophet, 2 yıl veri | 1,13 | 1,07 | 1,03 | 1,04 |
+| Prophet, 5 yıl veri (yıllık mevsimsellik açık) | 1,16 | 1,06 | 1,07 | 1,02 |
+| Prophet, son fiyata göre getiri, 2 yıl | 0,99 | 0,99 | 1,01 | 1,04 |
+| Prophet, son fiyata göre getiri, 5 yıl | 1,00 | 1,00 | 1,00 | 1,02 |
+
+Prophet ile son fiyatın ağırlıklı ortalaması ve modeli hisse hisse geçmiş başarısına göre seçmek de belirgin bir
+kazanç sağlamadı.
+
+### Karşılaştırmayı çalıştırma
+
+```bash
+python scripts/compare_models.py                       # 20 hisse, 1/5/10/20 gün; yaklaşık bir dakika
+python scripts/compare_models.py THYAO.IS --horizons 5
+```
+
+Gösterilen aralık gerçek fiyatı ortalama %70'ten az ya da %90'dan çok içeriyorsa script exit code 1 döner.
+Haftalık iş akışı (`.github/workflows/backtest.yml`) bunu çalıştırır ve sonucu artefakt olarak yükler.
+
+### Prophet modeli ve tuning
+
+- **Regresörler:** hacim, hacim değişimi, 7 günlük hareketli ortalama, RSI, 5 günlük momentum, SMA20/SMA50 kesişimi
+- **Yıllık mevsimsellik:** yalnızca iki tam yıllık veri varsa açılır. Kısa geçmişte modeli bozuyordu: SPCX'te 20
+  günlük ortalama hata %140'tan %7'ye indi
+- **Değerlendirme:** kayan başlangıçlı backtest. Regresörler son bilinen değerde sabitlenir, gelecek
+  verisi kullanılmaz. Geçmiş kısaysa sığan en uzun vade ölçülür
+- **Varsayılan hiperparametreler:** `changepoint_prior_scale=0.05`, `seasonality_prior_scale=10.0`, `seasonality_mode=multiplicative`
 
 ```bash
 python scripts/run_backtest.py SPCX --trials 30 --threshold 15
@@ -101,20 +138,7 @@ python scripts/run_backtest.py SPCX --trials 30 --threshold 15
 Optuna (TPE) ile `--trials` deneme yapılır (varsayılan `OPTUNA_N_TRIALS`), her deneme
 `data/experiments.csv` dosyasına yazılır. Parametreler eski test dönemlerinde seçilir; raporlanan
 MAPE, aramanın hiç görmediği en yeni dönemlerden gelir (CSV'de `holdout` satırı). MAPE eşiği aşılırsa script
-exit code 1 döner. Haftalık backtest iş akışı (`.github/workflows/backtest.yml`) sonucu CSV'yi
-artefakt olarak yükler.
-
-## Model
-
-- **Algoritma:** Prophet (`prophet` paketi)
-- **Regresörler:** hacim, hacim değişimi, 7 günlük hareketli ortalama, RSI, 5 günlük momentum, SMA20/SMA50 kesişimi
-- **Değerlendirme:** kayan başlangıçlı backtest. Regresörler son bilinen değerde sabitlenir, gelecek
-  verisi kullanılmaz. Naif baz çizgisi son kapanışı aynı vade boyunca tekrarlar. Arayüz seçilen vadeyi
-  ölçer; geçmiş kısaysa sığan en uzun vade kullanılır
-- **Varsayılan hiperparametreler:** `changepoint_prior_scale=0.05`, `seasonality_prior_scale=10.0`, `seasonality_mode=multiplicative`
-
-Günlük hisse tahmini doğası gereği zordur; model çoğu zaman naif baz çizgisinden anlamlı şekilde
-daha iyi olmayabilir.
+exit code 1 döner.
 
 ## Proje yapısı
 
@@ -126,12 +150,12 @@ forecast/
 ├── i18n.py                 # TR/EN çeviriler
 ├── ui/                     # Arayüz: tema, grafik, üst çubuk/kenar listesi, bölümler, giriş pencereleri
 ├── data/                   # Fiyat sağlayıcıları, normalizasyon, önbellek, haber + NLP, ORM, e-posta
-├── forecasting/            # Prophet modeli, backtest, Optuna tuning
+├── forecasting/            # Gösterilen aralık, Prophet modeli, backtest, Optuna tuning
 ├── gateway/                # FastAPI uygulaması, şemalar, güvenlik, auth/kişiselleştirme rotaları
 ├── ingestion/              # Periyodik veri çekme işçisi
 ├── personalization/        # Haber sıralama
 └── templates/email/        # E-posta şablonları
-scripts/                    # run_backtest.py, run_gateway.py, run_ingestion.py
+scripts/                    # compare_models.py, run_backtest.py, run_gateway.py, run_ingestion.py
 tests/                      # pytest paketi
 ```
 

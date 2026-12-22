@@ -203,27 +203,18 @@ def verdict(metrics: dict | None, baseline: dict | None) -> tuple[str, str]:
     return ("verdict.better", "up") if model < naive else ("verdict.worse", "down")
 
 
-def forecast_card(result: dict, future: pd.DataFrame, last_close: float, horizon: int, currency: str) -> None:
+def forecast_card(future: pd.DataFrame, coverage: float | None, horizon: int) -> None:
     lang = st.session_state.lang
     end = future.iloc[-1]
-    change = (end["yhat"] / last_close - 1) * 100 if last_close else None
-    side = fmt.direction(change)
-    key, tone = verdict(result["metrics"], result["baseline"])
-    numbers = {}
-    if key != "verdict.untested":
-        numbers = {
-            "model": fmt.percent(result["metrics"]["mape"], lang),
-            "naive": fmt.percent(result["baseline"]["mape"], lang),
-        }
+    low, high = ((end[side] / end["yhat"] - 1) * 100 for side in ("yhat_lower", "yhat_upper"))
+    held = "" if coverage is None else " " + L("forecast.held", share=f"{coverage * 100:.0f}")
     html(
         f'<div class="fc"><div><div class="label">{L("forecast.card", n=horizon)} · {fmt.short_date(end["ds"], lang, year=False)}</div>'
-        f'<div class="value num">{fmt.price(end["yhat"], currency, lang)}</div></div>'
-        f'<div><div class="label">{L("forecast.vs_close")}</div>'
-        f'<div class="small num {side}">{fmt.ARROWS[side]} {fmt.percent(change, lang, signed=True)}</div></div>'
-        f'<div><div class="label">{L("forecast.band")}</div>'
-        f'<div class="small num">{fmt.number(end["yhat_lower"], lang)} – {fmt.number(end["yhat_upper"], lang)}</div></div>'
-        f'<div class="verdict"><b class="{tone}">{L(key + ".title")}</b><br>'
-        f'<span class="muted">{L(key, **numbers)}</span></div></div>'
+        f'<div class="value num">{fmt.number(end["yhat_lower"], lang)} – {fmt.number(end["yhat_upper"], lang)}</div></div>'
+        f'<div><div class="label">{L("forecast.move")}</div>'
+        f'<div class="small num">{fmt.percent(low, lang, signed=True)} / {fmt.percent(high, lang, signed=True)}</div></div>'
+        f'<div class="verdict"><b>{L("forecast.no_direction.title")}</b><br>'
+        f'<span class="muted">{L("forecast.no_direction")}{held}</span></div></div>'
     )
 
 

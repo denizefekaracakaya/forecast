@@ -41,20 +41,20 @@ def quotes(tickers: tuple[str, ...]) -> dict[str, dict]:
 
 
 @st.cache_data(ttl=settings.CACHE_TTL_SECONDS, show_spinner=False)
-def _forecast(ticker: str, horizon: int, last_day: str, _prices: pd.DataFrame) -> dict:
+def _model_result(ticker: str, horizon: int, last_day: str, _prices: pd.DataFrame) -> dict:
     history = prepare_prophet_df(_prices)
     prediction = forecast(train_model(history, DEFAULT_PARAMS), horizon, history_df=history)
     try:
         metrics, baseline = evaluate(history, DEFAULT_PARAMS, horizon)
     except ModelError:
-        # Too little history to test on; the forecast is still shown, marked as untested.
+        # Too little history to test on; the result is still shown, marked as untested.
         metrics = baseline = None
-    return {"prediction": prediction, "metrics": metrics, "baseline": baseline}
+    return {"end": float(prediction["yhat"].iloc[-1]), "metrics": metrics, "baseline": baseline}
 
 
-def run_forecast(ticker: str, horizon: int, prices: pd.DataFrame) -> dict:
-    """Forecast and backtest; keyed by the last price day so it follows new data."""
-    return _forecast(ticker, horizon, str(prices["ds"].iloc[-1]), prices)
+def model_result(ticker: str, horizon: int, prices: pd.DataFrame) -> dict:
+    """Prophet's forecast and backtest; keyed by the last price day so it follows new data."""
+    return _model_result(ticker, horizon, str(prices["ds"].iloc[-1]), prices)
 
 
 @st.cache_data(ttl=settings.CACHE_TTL_SECONDS, show_spinner=False)

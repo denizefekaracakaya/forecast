@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 from html import escape
 from urllib.parse import urlsplit
@@ -11,11 +12,14 @@ import streamlit as st
 
 from forecast.config import DEFAULT_PARAMS
 from forecast.data.companies import short_symbol
+from forecast.forecasting.model import ModelError
 from forecast.i18n import _
 from forecast.ui import api, data
 from forecast.ui import format as fmt
 from forecast.ui.layout import html, verdict
 from forecast.ui.state import L, choice, open_dialog, signed_in
+
+logger = logging.getLogger(__name__)
 
 SECTIONS = ("overview", "technical", "news", "model")
 SENTIMENT_SIDE = {"bullish": "up", "bearish": "down"}
@@ -195,17 +199,27 @@ def news(ticker: str) -> None:
 # ── Model ─────────────────────────────────────────────────────────────────
 
 
-def model(result: dict | None, horizon: int, currency: str) -> None:
+def model(ticker: str, prices: pd.DataFrame, horizon: int, currency: str) -> None:
     lang = st.session_state.lang
     _title("model.title")
-    st.markdown(L("model.how", n=horizon))
-    if result is None:
+    st.markdown(L("model.how"))
+    _title("model.prophet")
+    st.markdown(L("model.prophet_how", n=horizon))
+    try:
+        with st.spinner(L("loading.forecast")):
+            result = data.model_result(ticker, horizon, prices)
+    except ModelError:
+        logger.warning("No model result for %s", ticker, exc_info=True)
         st.info(L("model.none"))
         return
     metrics, baseline = result["metrics"], result["baseline"]
-    if verdict(metrics, baseline)[0] == "verdict.untested":
+    change = (result["end"] / float(prices["close"].iloc[-1]) - 1) * 100
+    st.markdown(L("model.says", price=fmt.price(result["end"], currency, lang), change=fmt.percent(change, lang, signed=True)))
+    key, tone = verdict(metrics, baseline)
+    if key == "verdict.untested":
         st.info(L("verdict.untested"))
     else:
+        html(f'<b class="{tone}">{L(key)}</b>')
         html(_table(
             [L("model.metric"), L("model.ours"), L("model.naive")],
             [

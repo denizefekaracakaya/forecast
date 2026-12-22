@@ -14,10 +14,11 @@ import streamlit as st
 
 from forecast.data.fundamentals import compute_price_stats
 from forecast.data.providers.yahoo import DataFetchError, RateLimitedError
+from forecast.forecasting.baseline import band_coverage, baseline_forecast
 from forecast.forecasting.model import ModelError, currency_symbol
 from forecast.ui import auth, data, layout, sections, state
 from forecast.ui import format as fmt
-from forecast.ui.charts import RANGES, build_chart, future_rows
+from forecast.ui.charts import RANGES, build_chart
 from forecast.ui.state import L, choice
 from forecast.ui.theme import stylesheet
 
@@ -88,43 +89,22 @@ with st.container(key="controls"):
     with horizon_col:
         horizon = choice(L("horizon.label"), HORIZONS, "horizon", 5, lambda n: L("horizon.option", n=n))
 
-chart_slot = st.empty()
-card_slot = st.empty()
-
-
-def draw_chart(future, key: str) -> None:
-    figure = build_chart(
-        prices, future, kind=kind, range_key=range_key, theme=st.session_state.theme, lang=lang,
-        currency=currency, quote=quote,
-        labels={name: L(f"chart.{name}") for name in ("price", "volume", "forecast", "band", "now")},
-    )
-    chart_slot.plotly_chart(
-        figure, use_container_width=True, theme=None, key=key, config={"displayModeBar": False}
-    )
-
-
-# The first forecast for a symbol takes several seconds, so show the prices meanwhile.
-finished = st.session_state.setdefault("finished_forecasts", set())
-if (ticker, horizon) not in finished:
-    draw_chart(None, "chart_prices")
-
-result = future = None
+future = None
 try:
-    with card_slot.container(), st.spinner(L("loading.forecast")):
-        result = data.run_forecast(ticker, horizon, prices)
-    future = future_rows(result["prediction"], last_day)
-    finished.add((ticker, horizon))
-except (ModelError, ValueError):
+    future = baseline_forecast(prices, horizon)
+except ModelError:
     logger.warning("No forecast for %s", ticker, exc_info=True)
-    card_slot.error(L("model_error"))
-except Exception:
-    logger.exception("Unexpected error while forecasting")
-    card_slot.error(L("unexpected_error"))
 
-draw_chart(future, "chart")
-if result is not None:
-    with card_slot.container():
-        layout.forecast_card(result, future, stats["last_close"], horizon, currency)
+figure = build_chart(
+    prices, future, kind=kind, range_key=range_key, theme=st.session_state.theme, lang=lang,
+    currency=currency, quote=quote,
+    labels={name: L(f"chart.{name}") for name in ("price", "volume", "forecast", "band", "now")},
+)
+st.plotly_chart(figure, use_container_width=True, theme=None, key="chart", config={"displayModeBar": False})
+if future is None:
+    st.error(L("model_error"))
+else:
+    layout.forecast_card(future, band_coverage(prices, horizon), horizon)
 
 section = choice(L("section.label"), sections.SECTIONS, "section", "overview", lambda s: L(f"section.{s}"))
 if section == "overview":
@@ -134,6 +114,6 @@ elif section == "technical":
 elif section == "news":
     sections.news(ticker)
 else:
-    sections.model(result, horizon, currency)
+    sections.model(ticker, prices, horizon, currency)
 
 layout.footer()
