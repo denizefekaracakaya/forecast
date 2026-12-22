@@ -50,6 +50,15 @@ JWT_SECRET_KEY=<python -c "import secrets; print(secrets.token_urlsafe(48))" ç�
 Gateway çalışmıyorsa UI tahmin ve haber özelliklerini yine sunar; giriş, izleme listesi ve
 kişiselleştirilmiş haberler devre dışı kalır.
 
+## Arayüz
+
+- Açılışta doğrudan hisse sayfası gelir; giriş yalnızca izleme listesi ve kişisel haberler için gerekir.
+- Hisse, tema ve dil adres çubuğunda tutulur: `/?symbol=AAPL&theme=dark&lang=en`.
+- Günlük geçmiş `CACHE_TTL_SECONDS`, güncel fiyatlar 5 dakika önbelleklenir. Bir piyasanın bütün güncel
+  fiyatları Yahoo'dan tek istekle alınır; alınamazsa sayfa son günlük kapanışla çalışır.
+- Tahmin kartı, modelin ortalama hatasını "fiyat değişmez" varsayımıyla karşılaştırır. Fark %10'dan azsa
+  ikisi aynı düzeyde sayılır.
+
 ## API (özet)
 
 | Uç nokta | Açıklama |
@@ -76,7 +85,7 @@ Tüm istek gövdeleri doğrulanır; hatalı alanlar `422` döner.
 ## Test ve lint
 
 ```bash
-pytest -q          # ~100 test; ağ erişimi gerektirmez
+pytest -q          # ~200 test; ağ erişimi gerektirmez
 ruff check .
 ```
 
@@ -110,11 +119,12 @@ daha iyi olmayabilir.
 ## Proje yapısı
 
 ```
-app.py                      # Streamlit arayüzü
+app.py                      # Streamlit hisse sayfası (akış)
 run_local.py                # UI + gateway'i birlikte başlatır
 forecast/
 ├── config.py               # Ayarlar (.env), sembol listeleri
 ├── i18n.py                 # TR/EN çeviriler
+├── ui/                     # Arayüz: tema, grafik, üst çubuk/kenar listesi, bölümler, giriş pencereleri
 ├── data/                   # Fiyat sağlayıcıları, normalizasyon, önbellek, haber + NLP, ORM, e-posta
 ├── forecasting/            # Prophet modeli, backtest, Optuna tuning
 ├── gateway/                # FastAPI uygulaması, şemalar, güvenlik, auth/kişiselleştirme rotaları

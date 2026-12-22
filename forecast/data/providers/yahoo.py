@@ -41,6 +41,11 @@ RATE_LIMIT_COOLDOWN_SECONDS = 60.0
 _blocked_until = 0.0
 
 
+def is_rate_limited() -> bool:
+    """Whether Yahoo recently refused requests and is being left alone."""
+    return time.monotonic() < _blocked_until
+
+
 def _backoff_seconds() -> list[float]:
     return [2.0 * (1.5**i) for i in range(MAX_RETRIES)]
 
@@ -90,7 +95,7 @@ class YahooProvider(PriceProvider):
     def _download(self, ticker: str, start: str, end: str) -> pd.DataFrame:
         global _blocked_until
 
-        if time.monotonic() < _blocked_until:
+        if is_rate_limited():
             raise self._rate_limited(ticker)
 
         last_exc: Exception | None = None
